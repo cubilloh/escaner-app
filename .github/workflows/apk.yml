@@ -1,0 +1,46 @@
+# Cada vez que se sube un cambio a main, GitHub prueba el codigo, compila la app
+# y publica el instalador (APK) en la seccion "Releases" del repo.
+name: Crear APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+      # La misma firma en cada version, para poder actualizar sin desinstalar.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.android/debug.keystore
+          key: firma-v1
+      - name: Crear la firma si no existe
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Super Ever"
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - name: Compilar
+        run: |
+          flutter build apk --release --target-platform android-arm,android-arm64 \
+            --build-number=${{ github.run_number }} --dart-define=USUARIO=${{ github.repository_owner }}
+          mv build/app/outputs/flutter-apk/app-release.apk SuperEver.apk
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" SuperEver.apk --target "${{ github.sha }}" --title "Super Ever v${{ github.run_number }}" --notes "Descargá SuperEver.apk en el celular."
